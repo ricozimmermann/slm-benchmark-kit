@@ -8,19 +8,21 @@ Idiomas / Languages:
 Framework reutilizavel para benchmark de SLMs (Small Language Models).
 
 Objetivo:
-- comparar modelos e parametros com reproducibilidade;
+- permitir que cada pessoa configure e execute seus proprios experimentos;
+- documentar o protocolo e os parametros para facilitar comparacoes;
 - suportar multiplos projetos com o mesmo protocolo;
 - produzir analise estatistica real (Welch t-test com tamanho de efeito, OLS robusto por item, IC bootstrap).
 
 ## 1. Estrategia metodologica
 
 Este projeto ja incorpora melhorias essenciais de benchmark:
-- random seed fixa para reproducibilidade;
-- randomizacao da ordem de trials;
+- random seed fixa para controlar a randomizacao da ordem de trials;
 - repeticoes por combinacao de parametros;
 - split de avaliacao explicito (`eval_split`) para separar tuning e teste;
-- multi-judge com agregacao por mediana, usando dois juizes LLM nomeados no benchmark principal;
+- avaliacao opcional por multiplos juizes, com agregacao por mediana;
 - analise estatistica com scipy/statsmodels (sem p-value heuristico).
+
+As respostas e pontuacoes podem variar entre execucoes, mesmo com a mesma configuracao. A seed controla a ordem dos trials, nao garante respostas identicas dos modelos. O objetivo e permitir que outras pessoas reutilizem o pipeline e descrevam claramente as escolhas do proprio experimento.
 
 ## 2. Instalacao
 
@@ -65,7 +67,62 @@ python scripts/prepare_human_eval.py --input results/raw_benchmark.jsonl --assig
 python scripts/agreement_report.py --input results/human_assignment_scored.csv --key results/human_key_private.csv --output results/human_agreement.md
 ```
 
-## 2.2 Execucao com Docker (Ollama + benchmark)
+## 2.2 Configure seu proprio experimento
+
+Use um YAML proprio em `configs/` para manter cada experimento identificado e evitar sobrescrever os arquivos de exemplo. Comece copiando `configs/benchmark_ollama.yaml` e ajuste os campos abaixo:
+
+- `models`: nomes exatos dos modelos de geracao instalados no Ollama;
+- `judges`: use `type: heuristic` para o juiz heuristico e/ou `type: ollama_judge` com `model` e `name` para um juiz LLM;
+- `temperatures`, `top_p`, `top_k` e `repetitions`: definem as combinacoes avaliadas;
+- `dataset_path` e `eval_split`: selecionam o dataset e o split (`train`, `dev`, `test` ou `all`);
+- `output_path`: escolha um caminho exclusivo para os resultados dessa execucao.
+
+Exemplo minimo:
+
+```yaml
+random_seed: 42
+base_url: "http://localhost:11434"
+models:
+  - "qwen2.5-coder:1.5b"
+temperatures: [0.0, 0.3]
+top_p: [0.9]
+top_k: [40]
+repetitions: 2
+max_tokens: 220
+timeout_seconds: 120
+dataset_path: "datasets/slm_tasks_ptbr.jsonl"
+eval_split: "test"
+output_path: "results/experiments/meu-experimento/raw_benchmark.jsonl"
+judges:
+  - type: "heuristic"
+  - type: "ollama_judge"
+    model: "gemma2:2b"
+    name: "gemma2_judge"
+```
+
+Baixe no Ollama todos os modelos listados em `models` e todos os `model` dos juizes LLM. Por exemplo:
+
+```bash
+ollama pull qwen2.5-coder:1.5b
+ollama pull gemma2:2b
+```
+
+O servidor Ollama precisa estar ativo no endereco definido em `base_url`. `ollama pull` instala os modelos no Ollama; a opcao `--check-local` apenas verifica a conexao e avisa sobre modelos ausentes. Para avaliacao humana cega, nao compartilhe `human_key_private.csv` enquanto a coleta de avaliacoes estiver em andamento.
+
+Depois, salve o YAML como `configs/meu_experimento.yaml` e execute:
+
+```bash
+python scripts/run_benchmark.py --config configs/meu_experimento.yaml --check-local
+python scripts/analyze_results.py --input results/experiments/meu-experimento/raw_benchmark.jsonl --output results/experiments/meu-experimento/report.md
+```
+
+`--check-local` verifica a conexao com Ollama e avisa sobre modelos ausentes; ele nao baixa modelos. O numero de trials e, em geral, o produto entre modelos, itens do split, valores de temperatura, `top_p`, `top_k` e repeticoes. O campo opcional `trial_limit` limita a quantidade executada.
+
+Para interpretar e comparar experimentos, preserve junto aos resultados o YAML utilizado e registre o commit do codigo, as versoes/tags dos modelos, a versao do Ollama e o hardware. Isso documenta o protocolo, mas nao garante respostas ou pontuacoes identicas em outra maquina ou execucao.
+
+Os comandos opcionais de avaliacao humana do onboarding usam os caminhos padrao. Ao usa-los com um YAML proprio, aponte `--input` para o arquivo definido em `output_path` e escolha nomes exclusivos para os outros artefatos. Mantenha o arquivo `human_key_private.csv` privado enquanto a avaliacao cega estiver em andamento.
+
+## 2.3 Execucao com Docker (Ollama + benchmark)
 
 Pre-requisitos:
 - Docker Desktop instalado e ativo.
@@ -96,10 +153,10 @@ Modelos padrao puxados:
 - gemma2:2b
 - codellama:7b
 
-Para customizar modelos sem editar arquivo:
+O servico `ollama-pull` tem uma lista propria de modelos. Se alterar modelos ou juizes em `configs/benchmark_ollama_docker.yaml`, baixe tambem todos os nomes correspondentes. Exemplo:
 
 ```bash
-OLLAMA_MODELS="qwen2.5-coder:1.5b,gemma2:2b" docker compose run --rm ollama-pull
+docker compose run --rm -e OLLAMA_MODELS="qwen2.5-coder:3b,phi3:mini,gemma2:2b" ollama-pull
 ```
 
 3. Execute o benchmark no container da aplicacao:
@@ -130,6 +187,7 @@ Observacoes:
 - O volume `ollama_data` preserva os modelos entre execucoes.
 - O servico `benchmark` usa `configs/benchmark_ollama_docker.yaml`, com `base_url` apontando para `http://ollama:11434`.
 - A pasta local `results/` e montada no container para manter os artefatos no host.
+- A configuracao Docker e um perfil de exemplo separado da configuracao local. Atualmente, elas especificam modelos e juizes diferentes; para comparar ou repetir um mesmo protocolo, alinhe os dois arquivos YAML e a lista `OLLAMA_MODELS`.
 
 ## 3. Rodar benchmark
 
