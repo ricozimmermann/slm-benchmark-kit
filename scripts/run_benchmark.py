@@ -27,10 +27,18 @@ def main() -> None:
 
         available_models = set(client.list_models())
         missing = [m for m in cfg.models if m not in available_models]
+        judge_models = [
+            str(j.get("model"))
+            for j in cfg.judges
+            if j.get("type") == "ollama_judge" and j.get("model")
+        ]
+        missing_judges = [m for m in judge_models if m not in available_models]
         print(f"Local Ollama reachable at: {cfg.base_url}")
         print(f"Detected models: {len(available_models)}")
         if missing:
             print(f"Warning: configured models not found locally: {missing}")
+        if missing_judges:
+            print(f"Warning: judge models not found locally: {missing_judges}")
 
     output = run_benchmark(cfg)
     print(f"Saved raw results to: {output}")
