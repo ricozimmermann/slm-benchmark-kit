@@ -8,61 +8,83 @@ Este guia reúne informações práticas de uso do SLM Benchmark Kit: configura�
 
 Esta seção resume como executar o SLM Benchmark Kit no dia a dia, incluindo como trocar modelos e como disparar os comandos principais.
 
-### A.1 Configuração Principal em `benchmark_ollama.yaml`
+### A.1 Crie uma configuração para seu experimento
 
-No arquivo `configs/benchmark_ollama.yaml`, o bloco `models` define os modelos avaliados. Para substituir os modelos, basta editar a lista.
+Use `configs/benchmark_ollama.yaml` como ponto de partida, mas salve uma cópia com outro nome, por exemplo `configs/meu_experimento.yaml`. Configure os modelos e juízes que deseja avaliar:
 
-Exemplo atual:
 ```yaml
+random_seed: 42
+base_url: "http://localhost:11434"
 models:
-  - "deepseek-coder:1.3b"
+  - "deepcoder:1.5b"
   - "qwen2.5-coder:1.5b"
+temperatures: [0.0, 0.3]
+top_p: [0.9]
+top_k: [40]
+repetitions: 2
+max_tokens: 220
+timeout_seconds: 120
+dataset_path: "datasets/slm_tasks_ptbr.jsonl"
+eval_split: "test"
+output_path: "results/experiments/meu-experimento/raw_benchmark.jsonl"
+judges:
+  - type: "heuristic"
+  - type: "ollama_judge"
+    model: "gemma2:2b"
+    name: "gemma2_judge"
 ```
 
-Exemplo de substituição (apenas ilustrativo):
-```yaml
-models:
-  - "qwen2.5-coder:3b"
-  - "phi3:mini"
+Antes de executar, baixe no Ollama cada modelo de `models` e cada modelo de juiz LLM (`ollama_judge`):
+
+```bash
+ollama pull deepcoder:1.5b
+ollama pull qwen2.5-coder:1.5b
+ollama pull gemma2:2b
 ```
 
-Além de `models`, os campos `temperatures`, `top_p`, `top_k`, `repetitions`, `eval_split` e `output_path` controlam a malha experimental e o local de saída.
+Edite os valores para o seu experimento; o juiz `heuristic` nao requer download. `output_path` deve apontar para um caminho exclusivo para nao sobrescrever outra execucao.
 
 ### A.2 Comandos Principais de Execução
 
 Fluxo local recomendado:
 ```bash
 python scripts/run_benchmark.py --config configs/benchmark_local_smoke.yaml --check-local
-python scripts/run_benchmark.py --config configs/benchmark_ollama.yaml
-python scripts/analyze_results.py --input results/raw_benchmark.jsonl --output results/report.md
+python scripts/run_benchmark.py --config configs/meu_experimento.yaml --check-local
+python scripts/analyze_results.py --input results/experiments/meu-experimento/raw_benchmark.jsonl --output results/experiments/meu-experimento/report.md
 ```
+
+`--check-local` verifica a conexao com Ollama e avisa se algum modelo nao estiver instalado; nao baixa os modelos. A seed fixa a ordem dos trials, mas nao garante respostas ou pontuacoes identicas entre execucoes.
 
 Fluxo opcional de avaliação humana:
 ```bash
-python scripts/prepare_human_eval.py --input results/raw_benchmark.jsonl \
-  --assignment results/human_assignment.csv \
-  --key results/human_key_private.csv \
+python scripts/prepare_human_eval.py --input results/experiments/meu-experimento/raw_benchmark.jsonl \
+  --assignment results/human_assignment_meu-experimento.csv \
+  --key results/human_key_private_meu-experimento.csv \
   --evaluators eval01 eval02 eval03 \
   --sample-size 120 --overlap-rate 0.25
 
-python scripts/agreement_report.py --input results/human_assignment_scored.csv \
-  --key results/human_key_private.csv \
-  --output results/human_agreement.md
+python scripts/agreement_report.py --input results/human_assignment_meu-experimento_scored.csv \
+  --key results/human_key_private_meu-experimento.csv \
+  --output results/human_agreement_meu-experimento.md
 ```
 
-Em ambiente Docker (quando aplicável), o fluxo equivalente utiliza:
+Salve o arquivo pontuado com o nome indicado no comando de concordancia. Mantenha `human_key_private_meu-experimento.csv` privado durante a avaliacao cega.
+
+O perfil Docker usa uma configuração separada e pode avaliar modelos/juízes diferentes do perfil local. Para executar o mesmo experimento nos dois ambientes, alinhe `configs/benchmark_ollama_docker.yaml` com seu YAML local e baixe todos os modelos e juízes configurados:
 ```bash
 docker compose up -d ollama
-docker compose run --rm ollama-pull
+docker compose run --rm -e OLLAMA_MODELS="modelo-a:tag,modelo-b:tag,juiz:tag" ollama-pull
 docker compose run --rm benchmark
 docker compose run --rm analysis
 ```
+
+O nome e a tag de cada modelo devem corresponder aos definidos no YAML. O resultado depende das respostas geradas pelos modelos e pode variar entre execuções; preserve a configuração usada junto ao relatório.
 
 ---
 
 ## B. Exemplos de Tarefas e Respostas (5 Casos)
 
-Esta seção apresenta cinco tarefas reais de `datasets/slm_tasks_ptbr.jsonl` e os respectivos trechos de resposta registrados em `results/raw_benchmark.jsonl`. Os casos foram rastreados via IDs cegos usados também na avaliação humana.
+Esta seção apresenta exemplos historicos de uma execucao anterior, nao uma previsao dos resultados de uma nova execucao nem necessariamente o resultado da configuracao atual. As respostas e pontuacoes podem variar conforme os modelos e juizes escolhidos.
 
 ### B.1 Caso 1: BLIND-0001 (task-015, bug_detection)
 

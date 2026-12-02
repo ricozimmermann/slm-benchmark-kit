@@ -3,19 +3,21 @@
 Reusable benchmark framework for SLMs (Small Language Models).
 
 Goal:
-- compare models and parameters with reproducibility;
+- let each user configure and run their own experiments;
+- document the protocol and parameters to support comparison;
 - support multiple projects with the same protocol;
 - produce real statistical analysis (Welch t-test with effect size, item-robust OLS, bootstrap CI).
 
 ## 1. Methodological strategy
 
 This project already includes essential benchmark improvements:
-- fixed random seed for reproducibility;
-- randomized trial order;
+- fixed random seed to control trial-order randomization;
 - repetitions per parameter combination;
 - explicit evaluation split (`eval_split`) to separate tuning and testing;
-- multi-judge setup with median aggregation, using two named LLM judges in the main benchmark;
+- optional multi-judge evaluation with median aggregation;
 - statistical analysis with scipy/statsmodels (no heuristic p-value shortcuts).
+
+Responses and scores may vary between runs, even with the same configuration. The seed controls trial order; it does not guarantee identical model responses. The goal is to let others reuse the pipeline and clearly describe their own experiment choices.
 
 ## 2. Installation
 
@@ -68,6 +70,59 @@ python scripts/agreement_report.py \
 	--key results/human_key_private.csv \
 	--output results/human_agreement.md
 ```
+
+## 2.2 Configure your own experiment
+
+Create a separate YAML file in `configs/` so your experiment is identifiable and does not overwrite the examples. Copy `configs/benchmark_ollama.yaml` and adjust:
+
+- `models`: exact Ollama tags for the generation models;
+- `judges`: use `type: heuristic` and/or `type: ollama_judge` with a `model` and `name`;
+- `temperatures`, `top_p`, `top_k`, and `repetitions`: define the trial combinations;
+- `dataset_path` and `eval_split`: choose the dataset and split (`train`, `dev`, `test`, or `all`);
+- `output_path`: choose a unique location for this run's results.
+
+Example:
+
+```yaml
+random_seed: 42
+base_url: "http://localhost:11434"
+models:
+  - "qwen2.5-coder:1.5b"
+temperatures: [0.0, 0.3]
+top_p: [0.9]
+top_k: [40]
+repetitions: 2
+max_tokens: 220
+timeout_seconds: 120
+dataset_path: "datasets/slm_tasks_ptbr.jsonl"
+eval_split: "test"
+output_path: "results/experiments/my-experiment/raw_benchmark.jsonl"
+judges:
+  - type: "heuristic"
+  - type: "ollama_judge"
+    model: "gemma2:2b"
+    name: "gemma2_judge"
+```
+
+Pull every model in `models` and every LLM judge model before running, for example:
+
+```bash
+ollama pull qwen2.5-coder:1.5b
+ollama pull gemma2:2b
+```
+
+Save the file as `configs/my_experiment.yaml`, then run:
+
+```bash
+python scripts/run_benchmark.py --config configs/my_experiment.yaml --check-local
+python scripts/analyze_results.py --input results/experiments/my-experiment/raw_benchmark.jsonl --output results/experiments/my-experiment/report.md
+```
+
+`--check-local` checks the Ollama connection and warns about missing models; it does not download them. The number of trials is generally the product of the model count, items in the selected split, temperature values, `top_p` values, `top_k` values, and repetitions. The optional `trial_limit` field caps the number executed.
+
+Keep the YAML used and record the code commit, model tags/versions, Ollama version, and hardware alongside the results. This documents the protocol but does not guarantee identical responses or scores on another run or machine. The Docker configuration is a separate example profile; align its YAML and model-pull list with your local configuration when you need to run the same protocol.
+
+The optional human-evaluation commands in the onboarding section use default paths. When using your own YAML, point `--input` to the file in `output_path` and use unique names for the other artifacts. Keep `human_key_private.csv` private while blind evaluation is in progress.
 
 ## 3. Run benchmark
 

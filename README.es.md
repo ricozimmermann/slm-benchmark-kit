@@ -3,19 +3,21 @@
 Framework reutilizable para benchmark de SLMs (Small Language Models).
 
 Objetivo:
-- comparar modelos y parametros con reproducibilidad;
+- permitir que cada persona configure y ejecute sus propios experimentos;
+- documentar el protocolo y los parametros para facilitar comparaciones;
 - soportar multiples proyectos con el mismo protocolo;
 - producir analisis estadistico real (Welch t-test con tamano de efecto, OLS robusto por item, IC bootstrap).
 
 ## 1. Estrategia metodologica
 
 Este proyecto ya incluye mejoras esenciales de benchmark:
-- semilla fija para reproducibilidad;
-- aleatorizacion del orden de trials;
+- semilla fija para controlar la aleatorizacion del orden de trials;
 - repeticiones por combinacion de parametros;
 - split de evaluacion explicito (`eval_split`) para separar tuning y test;
-- multi-judge con agregacion por mediana, usando dos jueces LLM con nombre en el benchmark principal;
+- evaluacion opcional con varios jueces y agregacion por mediana;
 - analisis estadistico con scipy/statsmodels (sin atajos heurisiticos de p-value).
+
+Las respuestas y puntuaciones pueden variar entre ejecuciones, incluso con la misma configuracion. La semilla controla el orden de los trials; no garantiza respuestas identicas de los modelos. El objetivo es permitir que otras personas reutilicen el pipeline y describan claramente las decisiones de su propio experimento.
 
 ## 2. Instalacion
 
@@ -68,6 +70,59 @@ python scripts/agreement_report.py \
 	--key results/human_key_private.csv \
 	--output results/human_agreement.md
 ```
+
+## 2.2 Configura tu propio experimento
+
+Crea un archivo YAML independiente en `configs/` para identificar tu experimento y evitar sobrescribir los ejemplos. Copia `configs/benchmark_ollama.yaml` y ajusta:
+
+- `models`: etiquetas exactas de Ollama para los modelos de generacion;
+- `judges`: usa `type: heuristic` y/o `type: ollama_judge` con `model` y `name`;
+- `temperatures`, `top_p`, `top_k` y `repetitions`: definen las combinaciones de trials;
+- `dataset_path` y `eval_split`: seleccionan el dataset y el split (`train`, `dev`, `test` o `all`);
+- `output_path`: elige una ruta exclusiva para los resultados de esta ejecucion.
+
+Ejemplo:
+
+```yaml
+random_seed: 42
+base_url: "http://localhost:11434"
+models:
+  - "qwen2.5-coder:1.5b"
+temperatures: [0.0, 0.3]
+top_p: [0.9]
+top_k: [40]
+repetitions: 2
+max_tokens: 220
+timeout_seconds: 120
+dataset_path: "datasets/slm_tasks_ptbr.jsonl"
+eval_split: "test"
+output_path: "results/experiments/mi-experimento/raw_benchmark.jsonl"
+judges:
+  - type: "heuristic"
+  - type: "ollama_judge"
+    model: "gemma2:2b"
+    name: "gemma2_judge"
+```
+
+Descarga en Ollama cada modelo de `models` y cada modelo de juez LLM antes de ejecutar, por ejemplo:
+
+```bash
+ollama pull qwen2.5-coder:1.5b
+ollama pull gemma2:2b
+```
+
+Guarda el archivo como `configs/mi_experimento.yaml` y ejecuta:
+
+```bash
+python scripts/run_benchmark.py --config configs/mi_experimento.yaml --check-local
+python scripts/analyze_results.py --input results/experiments/mi-experimento/raw_benchmark.jsonl --output results/experiments/mi-experimento/report.md
+```
+
+`--check-local` verifica la conexion con Ollama y avisa si faltan modelos; no los descarga. En general, el numero de trials es el producto de la cantidad de modelos, elementos del split seleccionado, valores de temperatura, valores de `top_p`, valores de `top_k` y repeticiones. El campo opcional `trial_limit` limita la cantidad ejecutada.
+
+Conserva el YAML utilizado y registra junto a los resultados el commit del codigo, las etiquetas/versiones de los modelos, la version de Ollama y el hardware. Esto documenta el protocolo, pero no garantiza respuestas o puntuaciones identicas en otra ejecucion o maquina. La configuracion Docker es un perfil de ejemplo separado; alinea su YAML y la lista de descarga de modelos con la configuracion local si necesitas ejecutar el mismo protocolo.
+
+Los comandos opcionales de evaluacion humana del onboarding usan rutas predeterminadas. Al usar tu propio YAML, indica en `--input` el archivo de `output_path` y usa nombres exclusivos para los demas artefactos. Mantén `human_key_private.csv` privado mientras la evaluacion ciega este en curso.
 
 ## 3. Ejecutar benchmark
 
